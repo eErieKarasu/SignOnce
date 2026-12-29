@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <g transform="translate(351 673) rotate(-45)" fill="#ffffff">
+    <path d="M 19 -18 L 144 -18
+      A 53 53 0 1 1 144 18
+      L 19 18 Q -5 18 11 36
+      L 246 174 Q 269 188 294 178
+      L 386 141 Q 395 137 395 127
+      L 395 -127 Q 395 -137 386 -141
+      L 294 -178 Q 269 -188 246 -174
+      L 11 -36 Q -5 -18 19 -18 Z"/>
+    <rect x="434" y="-146" width="121" height="292" rx="38"/>
+  </g>
+</svg>

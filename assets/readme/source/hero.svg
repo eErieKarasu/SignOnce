@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1824" height="864" viewBox="0 0 1824 864" role="img" aria-labelledby="title desc"
+     font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif">
+  <title id="title">SignOnce · 在 Mac 菜单栏为 iPhone 应用续签</title>
+  <desc id="desc">宽屏和窄屏两种排版。示例面板中的 Harbor 可以更新或续签，晨间日记只有续签操作。</desc>
+  <!-- Local artboards. Export desktop (0,0 1200×672) and mobile (1224,0 600×864)
+       separately. Both use the original app artwork and SwiftUI sample panel. -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2=".65">
+      <stop stop-color="#f4faff"/>
+      <stop offset=".38" stop-color="#e3f3ff"/>
+      <stop offset=".76" stop-color="#96caff"/>
+      <stop offset="1" stop-color="#4d89ff"/>
+    </linearGradient>
+    <linearGradient id="swell" x1=".25" y1=".7" x2=".36" y2="1">
+      <stop stop-color="#a4ddff"/>
+      <stop offset=".56" stop-color="#81c4ff"/>
+      <stop offset="1" stop-color="#2860fd"/>
+    </linearGradient>
+    <linearGradient id="ink" x1=".05" y1=".85" x2=".92" y2=".52">
+      <stop stop-color="#47caff"/>
+      <stop offset=".38" stop-color="#2271ff"/>
+      <stop offset=".75" stop-color="#3045dd"/>
+      <stop offset="1" stop-color="#203ccf"/>
+    </linearGradient>
+    <linearGradient id="glint" x1=".32" y1=".93" x2=".35" y2="1">
+      <stop stop-color="#9effe1"/>
+      <stop offset=".53" stop-color="#52e5f9"/>
+      <stop offset="1" stop-color="#14a6ff"/>
+    </linearGradient>
+    <linearGradient id="stroke" x1="0" y1="0" x2=".96" y2="0">
+      <stop stop-color="#2571ff" stop-opacity="0"/>
+      <stop offset=".34" stop-color="#4287ff"/>
+      <stop offset=".68" stop-color="#acfffa"/>
+      <stop offset="1" stop-color="white"/>
+    </linearGradient>
+    <filter id="panel-shadow" x="-.25" y="-.2" width="1.5" height="1.55" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="16" stdDeviation="22" flood-color="#091e6b" flood-opacity=".24"/>
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0c1e62" flood-opacity=".10"/>
+    </filter>
+    <filter id="icon-shadow" x="-.3" y="-.3" width="1.6" height="1.7" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="8" stdDeviation="9" flood-color="#11388e" flood-opacity=".21"/>
+    </filter>
+    <clipPath id="tile">
+      <path d="M96 1 H119 C146 1 162 1 176 15 S191 45 191 73 V119
+               C191 147 190 163 176 177 S146 191 119 191 H73
+               C45 191 29 191 15 177 S1 147 1 119 V73
+               C1 45 1 29 15 15 S45 1 73 1 Z"/>
+    </clipPath>
+    <g id="app-icon" filter="url(#icon-shadow)">
+      <g clip-path="url(#tile)">
+        <image xlink:href="../../../Docs/Images/Icons.png" x="-61" y="-56" width="1120" height="304"/>
+      </g>
+    </g>
+    <clipPath id="window"><rect width="512" height="582.17" rx="25"/></clipPath>
+    <g id="panel">
+      <rect width="512" height="582.17" rx="25" fill="#fff" filter="url(#panel-shadow)"/>
+      <image xlink:href="../../../Docs/Images/Projects.png" width="512" height="582.17" clip-path="url(#window)"/>
+      <rect width="512" height="582.17" rx="25" fill="none" stroke="white" stroke-opacity=".85" stroke-width="1.5"/>
+    </g>
+    <g id="wallpaper">
+      <rect width="1200" height="672" fill="url(#sky)"/>
+      <path d="M0 627 C386 445 960 765 1200 80 V672 H0Z" fill="url(#swell)"/>
+      <path d="M0 694 C438 443 956 780 1200 149 V672 H0Z" fill="url(#ink)"/>
+      <path d="M204 672 C584 520 1012 680 1200 267 C1000 763 700 536 486 672Z" fill="url(#glint)"/>
+      <path d="M533 672 C772 544 1090 739 1200 304 V672Z" fill="#1827b7" opacity=".58"/>
+      <!-- A continuous signature under the wordmark. -->
+      <path d="M-26 628 C140 599 361 488 307 482 C247 475 127 612 279 597
+               C395 585 478 508 439 511 C397 514 381 603 495 580 Q704 535 845 395"
+            stroke="url(#stroke)" stroke-width="4" stroke-linecap="round" fill="none"/>
+    </g>
+    <g id="name" fill="#081e4d" font-family="ui-rounded, -apple-system, 'Segoe UI', sans-serif"
+       font-size="109" font-weight="750" letter-spacing="-3">
+      <text>SignOnce</text>
+    </g>
+    <text id="value" fill="#183b70" font-size="31" font-weight="500">在 Mac 菜单栏为 iPhone 应用续签</text>
+    <clipPath id="wide"><rect width="1200" height="672" rx="32"/></clipPath>
+    <clipPath id="narrow"><rect width="600" height="864" rx="32"/></clipPath>
+  </defs>
+
+  <g id="desktop" clip-path="url(#wide)">
+    <use xlink:href="#wallpaper"/>
+    <use xlink:href="#app-icon" transform="translate(74 121) scale(.68)"/>
+    <use xlink:href="#name" x="68" y="367"/>
+    <use xlink:href="#value" x="75" y="435"/>
+    <g id="menu-bar" fill="#081e4d">
+      <rect width="1200" height="40" fill="#fff" opacity=".35"/>
+      <path d="M0 40 H1200" stroke="#344f79" stroke-opacity=".12"/>
+      <rect x="863" y="2" width="44" height="36" rx="10" opacity=".13"/>
+      <!-- The optical-size glyph in Sources/SignOnce/SignOnceIcon.swift. -->
+      <g transform="translate(873 8) scale(1.33333)">
+        <path d="M15.71 10.4 A7 7 0 1 1 6.06 2.86" fill="none" stroke="#081e4d" stroke-width="1.75" stroke-linecap="round"/>
+        <path d="M4.45 1.6 Q4 .72 5.1 .8 L8.4 1.02 Q9.55 1.1 8.8 1.98 L6.68 4.5 Q6.1 5.25 5.72 4.35 Z"/>
+        <g transform="translate(5.6 12.65) rotate(-45)">
+          <path d="M2.87 -.5 A1.24 1.24 0 1 1 2.87 .5 H.5 Q-.2 .5 .3 1.1 L4.8 3.55 Q5.3 3.85 5.9 3.65
+                   L8.2 2.8 V-2.8 L5.9 -3.65 Q5.3 -3.85 4.8 -3.55 L.3 -1.1 Q-.2 -.5 .5 -.5 Z"/>
+          <rect x="9.4" y="-3.1" width="2.9" height="6.2" rx=".9"/>
+        </g>
+      </g>
+      <g stroke="#081e4d" fill="none" stroke-linecap="round">
+        <rect x="933" y="13" width="30" height="14" rx="3" stroke-width="1.5"/>
+        <rect x="935.5" y="15.5" width="23" height="9" rx="1.5" fill="#081e4d" stroke="none"/>
+        <path d="M966 18v4" stroke-width="2"/>
+        <path d="M988 15 Q999 6 1010 15 M992 19 Q999 13 1006 19 M996 23 Q999 20 1002 23 M999 27h0" stroke-width="3.5"/>
+        <circle cx="1040" cy="18" r="8" stroke-width="2.5"/>
+        <path d="M1046 24l6 6" stroke-width="3"/>
+        <rect x="1075" y="10.5" width="22" height="7.5" rx="3.75" stroke-width="1.8"/>
+        <circle cx="1079.5" cy="14.25" r="2.3" fill="#081e4d" stroke="none"/>
+        <rect x="1074" y="21" width="24" height="9" rx="4.5" fill="#081e4d" stroke="none"/>
+        <circle cx="1093" cy="25.5" r="2.8" fill="#b5d4ff" stroke="none"/>
+      </g>
+      <text x="1119" y="27" font-size="19" font-weight="550">09:35</text>
+    </g>
+    <use xlink:href="#panel" x="629" y="56"/>
+    <path d="M865 58 Q871 57 878 49 Q885 41 892 49 Q899 57 905 58Z" fill="#f2f8ff"/>
+  </g>
+
+  <g id="mobile" transform="translate(1224 0)" clip-path="url(#narrow)">
+    <use xlink:href="#wallpaper" transform="scale(.7 1.29)"/>
+    <use xlink:href="#app-icon" transform="translate(87 45) scale(.43)"/>
+    <use xlink:href="#name" transform="translate(186 112) scale(.69)"/>
+    <use xlink:href="#value" transform="translate(81 178) scale(.95)"/>
+    <use xlink:href="#panel" transform="translate(32 218) scale(1.046875)"/>
+  </g>
+</svg>

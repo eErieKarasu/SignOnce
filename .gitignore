@@ -1,0 +1,12 @@
+.build/
+.swiftpm/
+DerivedData/
+dist/
+*.xcuserstate
+xcuserdata/
+.DS_Store
+
+# Local project notes and archived service files
+/AGENTS.md
+/Docs/Handoff.md
+/Reference/
