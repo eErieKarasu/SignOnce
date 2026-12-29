@@ -59,21 +59,27 @@ final class DiscoveryTests: XCTestCase {
         XCTAssertFalse(Discovery.scan(tmp, excluding: store).sources.contains { $0.path.contains("/SignOnce/") })
     }
 
-    func testManualAndGlobalSearchReportMissingTeamAndRetainValidNeighbors() throws {
+    func testManualAndGlobalSearchAllowTeamSelectionAndRetainValidNeighbors() throws {
         let good = try fixture("Project")
         let unconfigured = try fixture("Unconfigured", team: false)
         let sources = Discovery.scan(good).sources
         XCTAssertEqual(sources.count, 1)
         for result in [Discovery.scan(tmp), Discovery.indexed([unconfigured, good], excluding: store)] {
-            XCTAssertEqual(result.sources, sources)
+            XCTAssertEqual(result.sources.filter { !$0.team.isEmpty }, sources)
             XCTAssertTrue(result.skipped.isEmpty)
-            XCTAssertEqual(result.unavailable.count, 1)
-            let item = try XCTUnwrap(result.unavailable.first)
+            XCTAssertTrue(result.unavailable.isEmpty)
+            XCTAssertEqual(result.sources.count, 2)
+            let item = try XCTUnwrap(result.sources.first { $0.team.isEmpty })
             XCTAssertTrue(item.path.contains("Unconfigured/SignOnceProbe.xcodeproj"))
             XCTAssertEqual(item.name, "SignOnceProbe")
             XCTAssertEqual(item.bundle, "local.signonce.fixture.check")
             XCTAssertEqual(item.schemes, ["SignOnceProbe"])
-            XCTAssertTrue(item.reason.contains("开发团队"))
+            XCTAssertNil(item.selectingTeam("ABCDE"))
+            XCTAssertNil(item.selectingTeam("ABCDE/1234"))
+            let selected = try XCTUnwrap(item.selectingTeam(" abcde12345 "))
+            XCTAssertEqual(selected.selectedTeam, "ABCDE12345")
+            XCTAssertEqual(try selected.reread(), selected)
+            XCTAssertNil(sources.first?.selectingTeam("OTHER12345"))
             XCTAssertThrowsError(try Discovery.read(unconfigured))
         }
     }
@@ -81,11 +87,11 @@ final class DiscoveryTests: XCTestCase {
     func testSearchByNameIdentifierAndPathIncludesUnconfiguredProjects() throws {
         let a = try fixture("开发/One"), b = try fixture("开发/Two", team: false)
         let result = Discovery.indexed([a, b], excluding: store)
-        XCTAssertEqual(result.matching("probe").sources.count, 1)
-        XCTAssertEqual(result.matching(" FIXTURE.check ").unavailable.count, 1)
-        XCTAssertEqual(result.matching("开发/Two").unavailable.count, 1)
-        XCTAssertTrue(result.matching("开发/Two").sources.isEmpty)
-        XCTAssertTrue(result.matching("other").unavailable.isEmpty)
+        XCTAssertEqual(result.matching("probe").sources.count, 2)
+        XCTAssertEqual(result.matching(" FIXTURE.check ").sources.count, 2)
+        XCTAssertEqual(result.matching("开发/Two").sources.count, 1)
+        XCTAssertEqual(result.matching("开发/Two").sources.first?.team, "")
+        XCTAssertTrue(result.matching("other").sources.isEmpty)
     }
 
     @MainActor

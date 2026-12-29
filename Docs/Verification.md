@@ -12,6 +12,7 @@
 | [Model.swift](../Sources/SignOnce/Model.swift) | 安装状态、操作可用性、外部冲突与 72 小时决策 |
 | [ProjectSearch.swift](../Sources/SignOnce/ProjectSearch.swift) | Spotlight 全局查询、后台刷新与并发查询合并 |
 | [Projects.swift](../Sources/SignOnce/Projects.swift) | 静态解析工程、Scheme 选择、输入摘要、快照保存与完整性检查 |
+| [ReleaseSettings.swift](../Sources/SignOnce/ReleaseSettings.swift)、[DevelopmentTeams.swift](../Sources/SignOnce/DevelopmentTeams.swift) | Release 设置合并、配置文件引用、开发证书中的候选团队 ID |
 | [Engine.swift](../Sources/SignOnce/Engine.swift) | 串行任务、进程锁、持久化、安装前复查、回执和中断恢复 |
 | [Toolchain.swift](../Sources/SignOnce/Toolchain.swift) | 超时与错误归类、Xcode 和设备命令、代码签名与描述文件检查 |
 
@@ -33,6 +34,35 @@
 
 在打包应用中实际打开「自动发现项目」，按名称筛选 SignOnceProbe、重新搜索并清空筛选，验证列表恢复。应用与测试进程能访问的 Spotlight 范围可能不同。本次应用看到了 4 个 iOS 工程，测试进程还看到了「文稿」中的 50 个工程。没有更改系统权限。未被索引或授权的目录可通过「选择项目」另行扫描。
 
+## Release 配置和开发团队
+
+- 启用 `SIGNONCE_RENDER=1 SIGNONCE_SPOTLIGHT=1` 后，45 项通过，0 失败，跳过只读真机查询。检查了[开发团队选择界面](Images/Discovery.png)的浅色和深色渲染。重新打包的 SignOnce 通过本机签名校验。
+- [配置解析测试](../Tests/SignOnceTests/ReleaseSettingsTests.swift)使用 SignOnceProbe 临时副本。覆盖目录分组、同步分组、配置覆盖顺序、变量、嵌套引用、可选引用、越界路径、符号链接、循环和文件大小限制。添加前复查会拒绝过期的团队选择，保存并重读后原工程文件内容不变。
+- [流程测试](../Tests/SignOnceTests/EngineTests.swift)用替身验证团队选择在安装、重读项目记录、定时续签、更新和手动续签时保持一致。改动本地构建号后，定时续签仍使用此前的构建号。改用不同开发团队后，本地更新被阻止。
+- 在独立的 SignOnceProbe 副本中，把 Release 设置放入引用另一个文件的 `App.xcconfig`，用通用 iOS 设备目标执行无签名构建。产物的应用标识 `local.example.config`、版本号 `5.3.6` 和构建号 `29` 均与扫描结果一致。本机公开开发证书能提供候选团队。未使用真实账户签发或安装。
+- 发现阶段仅静态读取工程目录内的 UTF-8 配置。每次解析最多读取 64 个配置文件，嵌套上限 16 层，总计不超过 1 MiB。无法确定签名或版本字段的条件与变量时停止添加。配置优先级和证书团队字段分别参照 Apple 的[构建设置说明](https://developer.apple.com/documentation/xcode/configuring-the-build-settings-of-a-target/)、[配置文件说明](https://developer.apple.com/documentation/xcode/adding-a-build-configuration-file-to-your-project/)和 [TN3161](https://developer.apple.com/documentation/technotes/tn3161-inside-code-signing-certificates)。
+
+## 应用扩展
+
+- 启用 `SIGNONCE_RENDER=1 SIGNONCE_SPOTLIGHT=1` 后，53 项通过，0 失败，跳过只读真机查询。核对了发现页的扩展名称和更新确认页的扩展标识、版本及到期说明。
+- [WidgetProbe](../Examples/WidgetProbe/WidgetProbe.xcodeproj) 是独立的 iOS 17 示例。通过主应用 Scheme 对通用 iOS 设备执行无签名 Release 构建，确认 `WidgetProbe.app/PlugIns/ProbeWidget.appex` 中的标识、包类型和 WidgetKit 扩展点。构建流程沿用 Xcode 的[应用扩展嵌入机制](https://developer.apple.com/documentation/technologyoverviews/app-extensions)。
+- 在隔离的 iOS 模拟器中依次安装构建 1 和 2。从实际安装目录回读主应用和扩展，确认两者的构建号都已更新，主应用 Documents 中的测试文件保留。测试后删除临时模拟器。
+- [扩展测试](../Tests/SignOnceTests/ExtensionTests.swift)覆盖多扩展、测试目标、错误的团队与应用标识、缺失或多余的扩展、符号链接、过期和签名权限不符。通过构造的签名权限及描述文件验证最早到期时间。[流程测试](../Tests/SignOnceTests/EngineTests.swift)使用替身验证扩展单独修改时的快照选择、整包到期比较和续签记录。
+- 在 WidgetProbe 构建产物的临时副本上，先为小组件、再为主应用执行本机临时签名。用 SignOnce 调用系统 `codesign` 逐个验证签名并读取 XML 权限，配合模拟描述文件确认选用了更早到期的扩展日期。未签发真实的 iOS 开发描述文件。
+- 当前支持主应用直接嵌入 `PlugIns` 的 `com.apple.product-type.app-extension`。真机签发、安装、扩展实际运行和延长有效期仍待实测。
+
+## 签名权限解析与错误提示
+
+- 本机 `codesign -d --entitlements -` 输出以 `[Dict]` 开头的文本，旧版解析时抛出 `NSCocoaErrorDomain 3840`。改用 `--xml` 后，在已有 iOS 归档的临时副本上通过了代码签名、权限、描述文件、团队、设备和有效期检查。未重新签发或安装到手机。
+- [工具链测试](../Tests/SignOnceTests/ToolchainTests.swift)使用临时签名程序验证系统命令的输出。空输出、格式错误、权限不足和空间不足分别提示。重试时面板隐藏上一次的错误，历史记录保留。
+- 此次修复启用 `SIGNONCE_RENDER=1 SIGNONCE_SPOTLIGHT=1 SIGNONCE_LIVE_PROBE=1` 运行测试，57 项通过，0 失败，0 跳过。Release 包通过本机签名校验，重启后完成设备检查。
+
+## 所管理应用的名称与图标
+
+启用 `SIGNONCE_RENDER=1` 后，61 项通过，0 失败，跳过全局 Spotlight 和只读真机查询。[展示信息测试](../Tests/SignOnceTests/AppPresentationTests.swift)覆盖显示名和目标名搜索、配置与属性列表回退、两种资源分组、深色图标缺失、路径限制及旧记录。用临时工程验证本地改名后，已确认版本仍使用原快照的名称。
+
+只读解析本地工程并用模拟设备状态离屏渲染卡片，确认浅色和深色外观分别采用对应的 PNG。未配置图标的 SignOnceProbe 保留首字母。未构建或安装被管理的 iOS 应用，未启动续签任务。
+
 ## 图标验证
 
 <img src="Images/Icons.png" width="560" alt="浅色和深色外观。每组从左到右为 App 图标、菜单栏常态和需要处理的状态。">
@@ -50,6 +80,7 @@ SIGNONCE_RENDER=1 SIGNONCE_SPOTLIGHT=1 swift test
 SIGNONCE_RENDER=1 SIGNONCE_LIVE_PROBE=1 swift test
 Scripts/check-probe.sh
 Scripts/check-simulator.sh
+Scripts/check-simulator.sh WidgetProbe
 Scripts/build.sh
 codesign --verify --deep --strict dist/SignOnce.app
 ```
@@ -58,11 +89,12 @@ codesign --verify --deep --strict dist/SignOnce.app
 
 ## 仍需真机验收
 
-1. 在 Xcode 中为 [SignOnceProbe](../Examples/SignOnceProbe/SignOnceProbe.xcodeproj) 选择测试团队和独立应用标识。首次安装前确认设备、账户配额和来源。避免使用已由其他续签服务维护的标识。
+1. 在 Xcode 中为 [SignOnceProbe](../Examples/SignOnceProbe/SignOnceProbe.xcodeproj) 配置独立应用标识。若未在 Xcode 指定团队，在 SignOnce 添加项目时选择测试团队。首次安装前确认设备、账户配额和来源。避免使用已由其他续签服务维护的标识。
 2. 用 SignOnce 安装，核对应用版本、安装回执与签名日期。打开测试应用增加计数。只修改文案，保持版本号不变，确认「一键续签」和「更新应用」同时出现。
 3. 在到期前测试手动和自动续签。核对新包有效期确实延长、文案未引入开发改动、计数保留。若 Xcode 沿用旧日期，预期不覆盖且不更新上次续签时间。记录跨到期窗口的结果。
 4. 确认更新，验证新文案生效，计数仍保留。下一次续签应使用更新后的快照。测试断线、锁屏、登录失效、唤醒及待核实状态恢复。
 5. 在固定安装位置单独验证登录启动和系统通知，观察后台任务至少两个七天周期后再评估是否接管已有应用。
+6. 用 WidgetProbe 的独立副本配置唯一的 `PROBE_ID`，确认主应用与 ProbeWidget 使用同一团队。在真机安装并添加小组件，核对两个构建号和最早到期时间。只改小组件源码，依次检验续签保留旧版本、确认更新带入修改、下次续签沿用新快照。
 
 ## 边界
 

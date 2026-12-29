@@ -12,6 +12,7 @@ final class MockTools: Tools {
     var loseConnection = false
     var offline = false
     var changeDuringBuild = false
+    var inputName = "SignOnceProbe.swift"
     var built: [(Source, String)] = []
     var installations = 0
 
@@ -23,7 +24,7 @@ final class MockTools: Tools {
     }
     func build(project: URL, source: Source, phone: Phone) throws -> Build {
         if failBuild { throw Issue("模拟构建失败") }
-        let code = try String(contentsOf: project.deletingLastPathComponent().appendingPathComponent("SignOnceProbe.swift"), encoding: .utf8)
+        let code = try String(contentsOf: project.deletingLastPathComponent().appendingPathComponent(inputName), encoding: .utf8)
         built.append((source, code))
         if changeDuringBuild { apps[source.bundle] = Installed(release: source.release, location: "file:///unknown", developer: true) }
         return Build(app: project, expires: expires)
@@ -110,6 +111,45 @@ final class EngineTests: XCTestCase {
         try runCheck(command(.renew))
         XCTAssertEqual(mock.built.last?.1, "// new")
         XCTAssertEqual(try repo.load().projects[0].history.map(\.action), [.renew, .update, .renew, .install])
+    }
+    func testExtensionOnlyEditWaitsForUpdateAndRenewalRequiresLaterPackageExpiry() throws {
+        let dir = tmp.appendingPathComponent("Widget")
+        try FileManager.default.copyItem(at: widgetDir, to: dir)
+        let widget = try Discovery.read(dir.appendingPathComponent("WidgetProbe.xcodeproj"), selectedTeam: sample.team)
+        mock.inputName = "ProbeWidget.swift"
+        file = dir.appendingPathComponent(mock.inputName)
+        report = try engine.check(library: Library(projects: [Project(source: widget)]), command: .check)
+        try install()
+        let original = try XCTUnwrap(project.current)
+        XCTAssertEqual(original.snapshot.source.extensions, widget.extensions)
+        XCTAssertEqual(original.expires, mock.expires)
+        try modify()
+        XCTAssertEqual(state.actions, [.renew, .update])
+        report = try engine.check(library: repo.load(), command: .scheduled)
+        XCTAssertEqual(mock.installations, 1)
+        XCTAssertEqual(project.current, original)
+        XCTAssertEqual(project.history.first?.status, .failed)
+        mock.expires.addTimeInterval(5 * 86400)
+        try runCheck(.scheduled)
+        XCTAssertEqual(mock.installations, 2)
+        XCTAssertEqual(mock.built.first?.1, mock.built.last?.1)
+        XCTAssertEqual(project.current?.snapshot, original.snapshot)
+        XCTAssertEqual(project.history.first?.expires, mock.expires)
+        XCTAssertFalse(state.shouldRenew(now: Date()))
+        mock.expires.addTimeInterval(-3600)
+        try runCheck(command(.update))
+        XCTAssertEqual(mock.installations, 2)
+        XCTAssertEqual(project.current?.snapshot, original.snapshot)
+        mock.expires.addTimeInterval(3600)
+        try runCheck(command(.update))
+        XCTAssertEqual(mock.installations, 3)
+        XCTAssertEqual(mock.built.last?.1, "// new")
+        XCTAssertNotEqual(project.current?.snapshot.digest, original.snapshot.digest)
+        mock.expires.addTimeInterval(3600)
+        try runCheck(command(.renew))
+        XCTAssertEqual(mock.installations, 4)
+        XCTAssertEqual(mock.built.last?.1, "// new")
+        XCTAssertEqual(try repo.load().projects.first?.current?.expires, mock.expires)
     }
     func testNoAutomaticInstallOrUpdate() throws {
         try runCheck(.scheduled)
@@ -294,6 +334,42 @@ final class EngineTests: XCTestCase {
         try runCheck()
         XCTAssertNil(state.seen.local)
         XCTAssertEqual(state.actions, [.renew])
+    }
+    func testDeclaredTeamIsNotReusedAsImplicitSelectionWhenRemoved() throws {
+        let saved = try repo.load()
+        XCTAssertNil(saved.projects[0].source.selectedTeam)
+        let pbx = source.url.appendingPathComponent("project.pbxproj")
+        let config = try String(contentsOf: pbx, encoding: .utf8)
+        try config.replacingOccurrences(of: source.team, with: "\"\"").write(to: pbx, atomically: true, encoding: .utf8)
+        report = try engine.check(library: saved, command: .check)
+        XCTAssertNil(state.seen.local)
+        XCTAssertTrue(state.actions.isEmpty)
+    }
+    func testSelectedTeamAndConfigurationSurviveSnapshotRenewalAndUpdate() throws {
+        let config = try configureProbe(source.url)
+        let choice = try Discovery.read(source.url, selectedTeam: "TEST123456")
+        report = try engine.check(library: Library(projects: [Project(source: choice)]), command: .check)
+        try install()
+        let original = try XCTUnwrap(project.current?.snapshot)
+        XCTAssertEqual(original.source.selectedTeam, "TEST123456")
+        let text = try String(contentsOf: config, encoding: .utf8)
+        try (text + "\nCURRENT_PROJECT_VERSION = 30").write(to: config, atomically: true, encoding: .utf8)
+        mock.expires.addTimeInterval(3600)
+        report = try engine.check(library: repo.load(), command: .scheduled)
+        XCTAssertEqual(mock.built.map { $0.0.release.build }, ["29", "29"])
+        XCTAssertEqual(project.current?.snapshot, original)
+        XCTAssertEqual(state.actions, [.renew, .update])
+        try runCheck(command(.update))
+        XCTAssertEqual(project.current?.snapshot.source.release.build, "30")
+        try (text + "\nDEVELOPMENT_TEAM = OTHER12345").write(to: config, atomically: true, encoding: .utf8)
+        try runCheck()
+        XCTAssertNil(state.seen.local)
+        XCTAssertEqual(state.actions, [.renew])
+        mock.expires.addTimeInterval(3600)
+        try runCheck(command(.renew))
+        XCTAssertEqual(mock.built.map { $0.0.release.build }, ["29", "29", "30", "30"])
+        XCTAssertEqual(Set(mock.built.map { $0.0.team }), ["TEST123456"])
+        XCTAssertEqual(project.current?.snapshot.source.selectedTeam, "TEST123456")
     }
     func testCorruptLibraryFailsClosed() throws {
         try Data("invalid".utf8).write(to: repo.file)

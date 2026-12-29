@@ -116,7 +116,7 @@ final class AppModel {
                 if case .add(let source) = command {
                     if (page == .selection && selection.sources.count == 1) || (page == .discovery && candidates.isEmpty) {
                         navigate(.home)
-                    } else { feedback = "已添加 " + source.name }
+                    } else { feedback = "已添加 " + source.displayName }
                 }
                 if case .scheduled = command {
                     let retry = phone == nil || output.observations.values.contains { $0.device == .unknown }

@@ -1,0 +1,85 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		AA0000000000000000000001 = {
+			isa = PBXProject;
+			buildConfigurationList = AA0000000000000000000010;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			knownRegions = (en, Base);
+			mainGroup = AA0000000000000000000002;
+			productRefGroup = AA0000000000000000000003;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (BB0000000000000000000001, CC0000000000000000000001);
+		};
+		AA0000000000000000000002 = {isa = PBXGroup; children = (BB0000000000000000000002, CC0000000000000000000002, CC0000000000000000000007, AA0000000000000000000003); sourceTree = "<group>"; };
+		AA0000000000000000000003 = {isa = PBXGroup; name = Products; children = (BB0000000000000000000003, CC0000000000000000000003); sourceTree = "<group>"; };
+		AA0000000000000000000010 = {isa = XCConfigurationList; buildConfigurations = (AA0000000000000000000011, AA0000000000000000000012); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		AA0000000000000000000011 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {
+			ALWAYS_SEARCH_USER_PATHS = NO; SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 1;
+			CODE_SIGN_STYLE = Automatic; MARKETING_VERSION = 1.0; CURRENT_PROJECT_VERSION = 1;
+			GENERATE_INFOPLIST_FILE = YES; PRODUCT_NAME = "$(TARGET_NAME)"; PROBE_ID = local.signonce.fixture.widgetprobe;
+		}; };
+		AA0000000000000000000012 = {isa = XCBuildConfiguration; name = Release; buildSettings = {
+			ALWAYS_SEARCH_USER_PATHS = NO; SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 1;
+			CODE_SIGN_STYLE = Automatic; MARKETING_VERSION = 1.0; CURRENT_PROJECT_VERSION = 1;
+			GENERATE_INFOPLIST_FILE = YES; PRODUCT_NAME = "$(TARGET_NAME)"; PROBE_ID = local.signonce.fixture.widgetprobe;
+		}; };
+
+		BB0000000000000000000001 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BB0000000000000000000010;
+			buildPhases = (BB0000000000000000000004, BB0000000000000000000006);
+			buildRules = ();
+			dependencies = (BB0000000000000000000008);
+			name = WidgetProbe;
+			productName = WidgetProbe;
+			productReference = BB0000000000000000000003;
+			productType = "com.apple.product-type.application";
+		};
+		BB0000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetProbe.swift; sourceTree = "<group>"; };
+		BB0000000000000000000003 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = WidgetProbe.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BB0000000000000000000004 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (BB0000000000000000000005); runOnlyForDeploymentPostprocessing = 0; };
+		BB0000000000000000000005 = {isa = PBXBuildFile; fileRef = BB0000000000000000000002; };
+		BB0000000000000000000006 = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (BB0000000000000000000007); name = "Embed App Extensions"; runOnlyForDeploymentPostprocessing = 0; };
+		BB0000000000000000000007 = {isa = PBXBuildFile; fileRef = CC0000000000000000000003; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		BB0000000000000000000008 = {isa = PBXTargetDependency; target = CC0000000000000000000001; targetProxy = BB0000000000000000000009; };
+		BB0000000000000000000009 = {isa = PBXContainerItemProxy; containerPortal = AA0000000000000000000001; proxyType = 1; remoteGlobalIDString = CC0000000000000000000001; remoteInfo = ProbeWidget; };
+		BB0000000000000000000010 = {isa = XCConfigurationList; buildConfigurations = (BB0000000000000000000011, BB0000000000000000000012); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		BB0000000000000000000011 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {
+			PRODUCT_BUNDLE_IDENTIFIER = "$(PROBE_ID)"; INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES; INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+		}; };
+		BB0000000000000000000012 = {isa = XCBuildConfiguration; name = Release; buildSettings = {
+			PRODUCT_BUNDLE_IDENTIFIER = "$(PROBE_ID)"; INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES; INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+		}; };
+
+		CC0000000000000000000001 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = CC0000000000000000000010;
+			buildPhases = (CC0000000000000000000004);
+			buildRules = ();
+			dependencies = ();
+			name = ProbeWidget;
+			productName = ProbeWidget;
+			productReference = CC0000000000000000000003;
+			productType = "com.apple.product-type.app-extension";
+		};
+		CC0000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProbeWidget.swift; sourceTree = "<group>"; };
+		CC0000000000000000000003 = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; path = ProbeWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		CC0000000000000000000004 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (CC0000000000000000000005); runOnlyForDeploymentPostprocessing = 0; };
+		CC0000000000000000000005 = {isa = PBXBuildFile; fileRef = CC0000000000000000000002; };
+		CC0000000000000000000007 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = WidgetInfo.plist; sourceTree = "<group>"; };
+		CC0000000000000000000010 = {isa = XCConfigurationList; buildConfigurations = (CC0000000000000000000011, CC0000000000000000000012); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		CC0000000000000000000011 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {
+			PRODUCT_BUNDLE_IDENTIFIER = "$(PROBE_ID).widget"; INFOPLIST_FILE = WidgetInfo.plist; APPLICATION_EXTENSION_API_ONLY = YES; SKIP_INSTALL = YES;
+		}; };
+		CC0000000000000000000012 = {isa = XCBuildConfiguration; name = Release; buildSettings = {
+			PRODUCT_BUNDLE_IDENTIFIER = "$(PROBE_ID).widget"; INFOPLIST_FILE = WidgetInfo.plist; APPLICATION_EXTENSION_API_ONLY = YES; SKIP_INSTALL = YES;
+		}; };
+	};
+	rootObject = AA0000000000000000000001;
+}

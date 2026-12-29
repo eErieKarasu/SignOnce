@@ -54,6 +54,12 @@ struct Runner {
             throw Issue(task + "超时，稍后重试。", attention: false)
         }
         guard process.terminationStatus == 0 else {
+            if tool == "codesign" {
+                throw Issue("\(task)失败，请在 Xcode 检查 Release 的代码签名。")
+            }
+            if tool == "security", args.first == "cms" {
+                throw Issue("无法解码描述文件，请在 Xcode 检查自动签名。")
+            }
             // Keep command output (account names, device identifiers and paths) out of persisted diagnostics.
             let detail = [log, err].compactMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
                 .map { String(decoding: $0.suffix(48_000), as: UTF8.self).lowercased() }.joined()
@@ -99,11 +105,15 @@ struct Xcode: Tools {
     func device(_ args: [String], timeout: Int = 25) throws -> Plist {
         let url = runner.work.appendingPathComponent(UUID().uuidString + ".json")
         defer { try? FileManager.default.removeItem(at: url) }
+        let installing = args.contains("install")
         try runner.run("xcrun", ["devicectl"] + args + ["--timeout", String(timeout), "--json-output", url.path],
-                       timeout: Double(timeout + 12), task: args.contains("install") ? "安装" : "查询设备")
-        guard let result = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? Plist,
+                       timeout: Double(timeout + 12), task: installing ? "安装" : "查询设备")
+        let data = try Data(contentsOf: url)
+        guard let result = try? JSONSerialization.jsonObject(with: data) as? Plist,
               (result["info"] as? Plist)?["outcome"] as? String == "success",
-              let value = result["result"] as? Plist else { throw Issue("无法确认设备查询结果。") }
+              let value = result["result"] as? Plist else {
+            throw Issue(installing ? "无法解析安装回执。" : "无法解析设备查询结果，请重新检查连接。")
+        }
         return value
     }
     func phones() throws -> [Phone] {
@@ -159,29 +169,98 @@ struct Xcode: Tools {
         guard apps.count == 1, let app = apps.first, app.resolvingSymlinksInPath().deletingLastPathComponent().path == products.resolvingSymlinksInPath().path else {
             throw Issue("未找到唯一的 iOS 应用产物。")
         }
-        try runner.run("codesign", ["--verify", "--strict", "--deep", app.path], task: "验证代码签名")
-        let info = try plist(Data(contentsOf: app.appendingPathComponent("Info.plist")))
-        let rights = try plist(runner.run("codesign", ["-d", "--entitlements", "-", app.path], task: "读取签名权限"))
-        let profile = try plist(runner.run("security", ["cms", "-D", "-i", app.appendingPathComponent("embedded.mobileprovision").path], task: "读取描述文件"))
-        let expires = try Self.validate(info: info, rights: rights, profile: profile, source: source, phone: phone.id)
+        let expires = try Self.validatePackage(at: app, source: source, phone: phone.id, verify: verifySignature)
         return Build(app: app, expires: expires)
     }
 
-    static func validate(info: Plist, rights: Plist, profile: Plist, source: Source, phone: String) throws -> Date {
-        guard info["CFBundleIdentifier"] as? String == source.bundle,
-              info["CFBundleShortVersionString"] as? String == source.release.version,
-              info["CFBundleVersion"] as? String == source.release.build else { throw Issue("构建结果的标识或版本不符。") }
-        let identifier = source.team + "." + source.bundle
-        guard let entitlements = profile["Entitlements"] as? Plist,
-              (profile["TeamIdentifier"] as? [String]) == [source.team],
-              (profile["ProvisionedDevices"] as? [String])?.contains(phone) == true,
-              entitlements["application-identifier"] as? String == identifier,
-              entitlements["get-task-allow"] as? Bool == true,
-              rights["application-identifier"] as? String == identifier,
-              rights["com.apple.developer.team-identifier"] as? String == source.team,
-              rights["get-task-allow"] as? Bool == true,
-              let expiry = profile["ExpirationDate"] as? Date, expiry > Date() else {
-            throw Issue("签名、有效期、团队或设备不匹配，已阻止安装。")
+    private func verifySignature(at url: URL) throws -> (rights: Plist, profile: Plist) {
+        let profileURL = url.appendingPathComponent("embedded.mobileprovision")
+        try Self.requireItem(profileURL, type: .typeRegular)
+        let rights = try verifiedEntitlements(at: url)
+        let data = try runner.run("security", ["cms", "-D", "-i", profileURL.path], task: "读取描述文件")
+        let profile = try plist(data, named: "签名描述文件")
+        return (rights, profile)
+    }
+
+    func verifiedEntitlements(at url: URL) throws -> Plist {
+        try runner.run("codesign", ["--verify", "--strict", "--deep", url.path], task: "验证代码签名")
+        // Without --xml, codesign can print a human-readable [Dict] instead of a plist.
+        let data = try runner.run("codesign", ["-d", "--xml", "--entitlements", "-", url.path], task: "读取签名权限")
+        return try plist(data, named: "签名权限")
+    }
+
+    private static func requireItem(_ url: URL, type: FileAttributeType) throws {
+        // Do not follow links to metadata or extensions outside the built package.
+        guard (try? FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType) == type else {
+            throw Issue("构建包中的 \(url.lastPathComponent) 缺失或类型异常。")
+        }
+    }
+
+    // Validate only the extensions actually shipped inside the .app. A standalone
+    // .appex in Build/Products is no evidence that it made it into the install.
+    static func validatePackage(at app: URL, source: Source, phone: String,
+                                verify: (URL) throws -> (rights: Plist, profile: Plist)) throws -> Date {
+        func info(at url: URL) throws -> Plist {
+            try requireItem(url, type: .typeDirectory)
+            let file = url.appendingPathComponent("Info.plist")
+            try requireItem(file, type: .typeRegular)
+            return try plist(Data(contentsOf: file), named: url.pathExtension == "appex" ? "扩展的 Info.plist" : "主应用的 Info.plist")
+        }
+        func expiry(_ url: URL, _ info: Plist, _ target: BundleTarget) throws -> Date {
+            let signature = try verify(url)
+            return try validate(info: info, rights: signature.rights, profile: signature.profile,
+                                target: target, team: source.team, phone: phone)
+        }
+        var earliest = try expiry(app, info(at: app), source.appTarget)
+        var remaining = source.extensions
+        let fm = FileManager.default
+        if try fm.contentsOfDirectory(atPath: app.path).contains("PlugIns") {
+            let plugins = app.appendingPathComponent("PlugIns")
+            try requireItem(plugins, type: .typeDirectory)
+            for url in try fm.contentsOfDirectory(at: plugins, includingPropertiesForKeys: nil) {
+                guard url.pathExtension == "appex" else { throw Issue("PlugIns 中存在不支持的附加产物。") }
+                let metadata = try info(at: url)
+                guard let id = metadata["CFBundleIdentifier"] as? String,
+                      let index = remaining.firstIndex(where: { $0.bundle == id }) else {
+                    throw Issue("构建包中存在未声明或重复的应用扩展，已阻止安装。")
+                }
+                let target = remaining.remove(at: index)
+                guard metadata["CFBundlePackageType"] as? String == "XPC!",
+                      let point = (metadata["NSExtension"] as? Plist)?["NSExtensionPointIdentifier"] as? String,
+                      !point.isEmpty else { throw Issue("扩展「\(target.name)」的 Info.plist 无效。") }
+                do { earliest = min(earliest, try expiry(url, metadata, target)) }
+                catch {
+                    let issue = Issue.safe(error)
+                    throw Issue("扩展「\(target.name)」校验失败。\(issue.text)", attention: issue.attention)
+                }
+            }
+        }
+        if let missing = remaining.first { throw Issue("构建包缺少扩展「\(missing.name)」，请检查 Scheme 和嵌入设置。") }
+        return earliest
+    }
+
+    static func validate(info: Plist, rights: Plist, profile: Plist, target: BundleTarget, team: String, phone: String) throws -> Date {
+        guard info["CFBundleIdentifier"] as? String == target.bundle,
+              info["CFBundleShortVersionString"] as? String == target.release.version,
+              info["CFBundleVersion"] as? String == target.release.build else { throw Issue("构建结果的标识或版本不符。") }
+        let identifier = team + "." + target.bundle
+        guard let entitlements = profile["Entitlements"] as? Plist, let expiry = profile["ExpirationDate"] as? Date else {
+            throw Issue("描述文件缺少权限或有效期，请在 Xcode 检查自动签名。")
+        }
+        guard expiry > Date() else { throw Issue("描述文件已过期，请在 Xcode 更新签名。") }
+        guard (profile["TeamIdentifier"] as? [String]) == [team],
+              rights["com.apple.developer.team-identifier"] as? String == team else {
+            throw Issue("签名团队与项目不符，请检查 Release 的开发团队。")
+        }
+        guard (profile["ProvisionedDevices"] as? [String])?.contains(phone) == true else {
+            throw Issue("描述文件未包含这部 iPhone，请在 Xcode 检查设备注册。")
+        }
+        guard entitlements["application-identifier"] as? String == identifier,
+              rights["application-identifier"] as? String == identifier else {
+            throw Issue("签名中的应用标识与工程不符，请检查 Release 配置。")
+        }
+        guard entitlements["get-task-allow"] as? Bool == true, rights["get-task-allow"] as? Bool == true else {
+            throw Issue("缺少开发调试权限，请在 Xcode 选择开发签名。")
         }
         return expiry
     }

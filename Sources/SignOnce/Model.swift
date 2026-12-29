@@ -13,7 +13,19 @@ struct Issue: LocalizedError, Equatable {
     static let changed = Issue("本地项目已变化，请重新检查后再确认。")
     static let unverified = Issue("安装结果待核实，请连接原 iPhone 后重新检查。")
     static func safe(_ error: Error) -> Issue {
-        error as? Issue ?? Issue("读写失败，请检查项目权限和可用空间。")
+        if let issue = error as? Issue { return issue }
+        // System error descriptions and userInfo can contain paths, account names and device IDs.
+        if let error = error as? CocoaError {
+            switch error.code {
+            case .fileReadNoPermission: return Issue("没有读取权限，请检查工程和快照目录的访问权限。")
+            case .fileWriteNoPermission, .fileWriteVolumeReadOnly: return Issue("无法写入文件，请检查目标目录是否可写。")
+            case .fileWriteOutOfSpace: return Issue("磁盘空间不足，请释放空间后重试。")
+            case .fileNoSuchFile, .fileReadNoSuchFile: return Issue("找不到所需文件，请重新检查项目。")
+            case .propertyListReadCorrupt, .propertyListReadUnknownVersion: return Issue("无法解析数据，请检查文件格式。")
+            default: break
+            }
+        }
+        return Issue("操作失败（错误码 \((error as NSError).code)），请重新检查后再试。")
     }
 }
 
@@ -27,18 +39,49 @@ struct Release: Codable, Equatable {
     }
 }
 
+struct BundleTarget: Codable, Equatable {
+    let name: String
+    let bundle: String
+    let release: Release
+}
+
 struct Source: Codable, Equatable, Identifiable {
     var id: String { path }
     var path: String
     let name: String
     var scheme: String
-    let team: String
+    private(set) var team: String
     let bundle: String
     let release: Release
     var schemes: [String]
     var scripts: Bool
+    // Older snapshots only contain the main application.
+    var embeddedExtensions: [BundleTarget]? = nil
+    var extensions: [BundleTarget] { embeddedExtensions ?? [] }
+    var appTarget: BundleTarget { BundleTarget(name: name, bundle: bundle, release: release) }
+    // Absent in older records and in projects that declare their own team.
+    private(set) var teamChosenLocally: Bool?
+    // Keep the Xcode target name separate from the user-facing application name.
+    var presentation: AppPresentation?
+    var displayName: String { presentation?.name ?? name }
+    var selectedTeam: String? { teamChosenLocally == true ? team : nil }
     var url: URL { URL(fileURLWithPath: path) }
     var directory: URL { url.deletingLastPathComponent() }
+
+    func selectingTeam(_ input: String) -> Self? {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard team.isEmpty, trimmed.utf8.allSatisfy({ $0 < 128 }) else { return nil }
+        let id = trimmed.uppercased()
+        guard DevelopmentTeams.isValid(id) else { return nil }
+        var choice = self
+        choice.team = id
+        choice.teamChosenLocally = true
+        return choice
+    }
+
+    func reread(at copy: URL? = nil) throws -> Self {
+        try Discovery.read(copy ?? url, scheme: scheme, selectedTeam: selectedTeam)
+    }
 }
 
 struct Phone: Codable, Equatable, Identifiable {
@@ -143,6 +186,7 @@ struct ObservationState {
     var localIssue: String?
     var issue: Issue?
     var snapshotOK = false
+    var legacyPresentation: AppPresentation?
 }
 
 struct Report {
@@ -163,6 +207,20 @@ struct Decision {
               value.installed.developer, seen.device == .present(value.installed),
               project.pending == nil else { return nil }
         return value
+    }
+    var displayedConfirmation: Confirmation? {
+        confirmed ?? (seen.device == .unknown ? project.current : nil)
+    }
+    var displaySource: Source {
+        guard var saved = displayedConfirmation?.snapshot.source else { return seen.local ?? project.source }
+        if saved.presentation == nil { saved.presentation = seen.legacyPresentation }
+        // Don't resolve a missing snapshot's icon against a newer working tree.
+        if !seen.snapshotOK { saved.presentation = AppPresentation(name: saved.displayName, icon: nil) }
+        return saved
+    }
+    func iconRoot(in library: URL) -> URL? {
+        guard let saved = displayedConfirmation?.snapshot, seen.snapshotOK else { return nil }
+        return Snapshots(root: library.appendingPathComponent("Snapshots")).folder(project.id, saved.digest)
     }
     var external: Bool { seen.device.installed != nil && confirmed == nil && project.pending == nil }
     var mayUpdate: Bool {

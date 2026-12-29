@@ -25,8 +25,8 @@ Scripts/build.sh &&
   open dist/SignOnce.app
 ```
 
-1. **准备测试工程**　在 Xcode 登录 Apple 账户，配对 iPhone 并在手机上开启开发者模式。打开 [SignOnceProbe](Examples/SignOnceProbe/SignOnceProbe.xcodeproj)（需 iOS 17 或更高版本），为 Release 配置自动签名、开发团队和独立的应用标识。
-2. **添加项目**　点击菜单栏的[钢笔尖图标](Docs/Images/Icons.png)，在「自动发现项目」中搜索 SignOnceProbe。核对路径和 Scheme 后点「添加」。这一步不会构建或安装。
+1. **准备测试工程**　在 Xcode 登录 Apple 账户，配对 iPhone 并在手机上开启开发者模式。打开 [SignOnceProbe](Examples/SignOnceProbe/SignOnceProbe.xcodeproj)（需 iOS 17 或更高版本），为 Release 配置自动签名和独立的应用标识。
+2. **添加项目**　点击菜单栏的[钢笔尖图标](Docs/Images/Icons.png)，在「自动发现项目」中搜索 SignOnceProbe。若工程没有设置开发团队，点「选择…」或输入 10 位团队 ID。核对路径和 Scheme 后点「添加」。这一步不会修改工程、构建或安装。
 3. **安装应用**　SignOnce 确认目标 iPhone 上还没有这个应用后，点「安装应用」。核对设备、团队、版本和工程目录，再点「信任并安装」。打开测试应用，点几次「加一」，下次续签或更新后就能检查计数是否保留。
 
 **只使用可信的工程。** SignOnce 会复制 `.xcodeproj` 所在目录来保存快照，构建脚本以当前用户身份运行。请为工程准备独立目录，移出无关文件和私密资料。
@@ -46,12 +46,20 @@ Scripts/build.sh &&
 
 **自动续签**　SignOnce 运行时默认每小时检查一次，剩余有效期不超过 **72 小时** 就尝试续签。手动续签可以随时发起。两种方式都要求新签名的有效期更长，否则保留当前安装，稍后重试。
 
+**应用扩展**　小组件、实时活动等内嵌扩展随主应用一起安装、更新和续签。SignOnce 分别检查每个签名和描述文件，以**最早到期时间**计算剩余有效期。比如主应用还有 5 天、小组件还有 2 天，面板会显示剩余 2 天，自动续签也会按 2 天判断。
+
 ## 常见问题
 
 <details>
 <summary>哪些工程可以添加？找不到项目怎么办？</summary>
 
-SignOnce 可以管理同一部 iPhone 上的多个应用。每个 iOS 工程只能有一个应用目标，Release 须启用自动签名，并直接声明团队、应用标识、版本号和构建号。暂不支持独立 workspace、扩展目标、外部源码目录、符号链接或未锁定的远程 Swift 包。
+SignOnce 可以管理同一部 iPhone 上的多个应用。每个 iOS 工程支持一个主应用、多个内嵌应用扩展和测试目标。主应用和扩展的 Release 须启用自动签名。应用标识、版本号和构建号可以写在工程构建设置或工程目录内的 `.xcconfig` 中。暂不支持独立 workspace、外部源码目录、符号链接或未锁定的远程 Swift 包。
+
+请选主应用的 Scheme。扩展须由该主应用嵌入 `PlugIns` 目录，使用同一个开发团队和独立的应用标识，例如 `com.example.app.widget`。添加前可在发现页查看扩展名称，安装或更新前可核对扩展标识和版本。可用 [WidgetProbe](Examples/WidgetProbe/WidgetProbe.xcodeproj) 测试小组件。
+
+**开发团队**　优先使用工程指定的团队。未指定时，可从本机开发证书或已管理项目提供的候选中选择，也可以手动输入。添加后，团队 ID 保存在 SignOnce 的项目记录中，可在「版本历史与诊断」中查看。工程改用其他团队时，SignOnce 会停止用本地源码安装或更新。
+
+**配置提示**　「缺少」表示未找到所需的字段或文件。「暂不支持解析」表示 SignOnce 无法确定实际取值，例如签名或版本依赖条件设置、未解析的变量或工程外的配置文件。请在 Xcode 检查对应的 Release 构建设置。
 
 SignOnce 启动时通过 Spotlight 查找已索引的 `.xcodeproj`，搜索结果只保存在内存中。按 <kbd>⌘F</kbd> 打开[发现页](Docs/Images/Discovery.png)，按名称、应用标识或路径筛选。若显示「暂不可添加」，按提示修正后按 <kbd>⌘R</kbd> 重新搜索。未被索引的工程可按 <kbd>⌘O</kbd> 手动选择。
 

@@ -61,11 +61,17 @@ struct Engine {
             } catch { state.issue = Issue.safe(error) }
         }
         if let current = project.current {
-            let hash = current.snapshot.digest
-            state.snapshotOK = (try? repo.snapshots.digest(repo.snapshots.folder(project.id, hash))) == hash
+            let snapshot = current.snapshot
+            let folder = repo.snapshots.folder(project.id, snapshot.digest)
+            state.snapshotOK = (try? repo.snapshots.digest(folder)) == snapshot.digest
+            if state.snapshotOK, snapshot.source.presentation == nil {
+                // Older records predate app metadata. Read the verified copy, even if the working tree was renamed.
+                let file = folder.appendingPathComponent(snapshot.source.url.lastPathComponent)
+                state.legacyPresentation = try? snapshot.source.reread(at: file).presentation
+            }
         }
         do {
-            let source = try Discovery.read(project.source.url, scheme: project.source.scheme)
+            let source = try project.source.reread()
             guard source.team == project.source.team, source.bundle == project.source.bundle else {
                 throw Issue("团队或应用标识已改变，请检查本地工程。")
             }
@@ -127,7 +133,7 @@ struct Engine {
         var entry = Entry(action: request.action, automatic: request.automatic, release: source.release,
                           digest: request.digest, status: .failed, message: "")
         do {
-            progress("正在核对 \(source.name) 的快照")
+            progress("正在核对 \(source.displayName) 的快照")
             let snapshot = Snapshot(source: source, digest: request.digest, toolchain: report.toolchain)
             let folder: URL
             if request.action == .renew {
@@ -139,11 +145,11 @@ struct Engine {
             defer { try? FileManager.default.removeItem(at: copy) }
             guard try repo.snapshots.digest(folder, copyTo: copy) == request.digest else { throw Issue.changed }
             let projectURL = copy.appendingPathComponent(source.url.lastPathComponent)
-            let copied = try Discovery.read(projectURL, scheme: source.scheme)
-            guard copied.release == source.release, copied.team == source.team, copied.bundle == source.bundle else {
+            let copied = try source.reread(at: projectURL)
+            guard copied.appTarget == source.appTarget, copied.team == source.team, copied.extensions == source.extensions else {
                 throw Issue.changed
             }
-            progress("正在构建并验证 \(source.name)")
+            progress("正在构建并验证 \(source.displayName)")
             let result = try tools.build(project: projectURL, source: source, phone: phone)
             entry.expires = result.expires
             guard result.expires > Date() else { throw Issue("签名已失效，已停止安装。") }
@@ -157,7 +163,7 @@ struct Engine {
             let live = try device(phone.id)
             let before = try tools.installed(phone: live, bundle: source.bundle)
             guard before == request.observed.installed else { throw Issue.conflict }
-            progress("正在\(request.action.title) \(source.name)")
+            progress("正在\(request.action.title) \(source.displayName)")
             entry.date = Date()
             entry.status = .pending
             entry.message = Issue.unverified.text
@@ -169,7 +175,7 @@ struct Engine {
             report.library.projects[index].pending?.receipt = true
             report.library.projects[index].pending?.receiptLocation = receipt.location
             try repo.save(report.library)
-            progress("正在回读 \(source.name) 的版本")
+            progress("正在回读 \(source.displayName) 的版本")
             let after = try tools.installed(phone: live, bundle: source.bundle)
             let seen = after.map(DeviceApp.present) ?? .absent
             report.observations[project.id]?.device = seen
@@ -267,7 +273,7 @@ actor Coordinator {
         switch command {
         case .add(let source):
             guard !library.manages(source) else { throw Issue("这个工程或应用标识已在管理中。") }
-            guard (try? Discovery.read(source.url, scheme: source.scheme)) == source else {
+            guard (try? source.reread()) == source else {
                 throw Issue("工程已变化或无法读取，请重新查找后再添加。")
             }
             library.projects.append(Project(source: source))

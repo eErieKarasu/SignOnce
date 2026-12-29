@@ -74,11 +74,13 @@ struct History: View {
         if let project = model.projects.first(where: { $0.id == id }) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(project.source.name).font(.title3.bold())
+                    Text(model.decision(project).displaySource.displayName).font(.title3.bold())
                     Text(project.source.bundle).font(.callout).textSelection(.enabled)
                     Text(project.source.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                     LabeledContent("上次检查", value: project.checked?.shortTime ?? "尚未检查")
                     LabeledContent("构建方案", value: project.source.scheme)
+                    LabeledContent(project.source.selectedTeam == nil ? "开发团队" : "开发团队（SignOnce）", value: project.source.team)
+                    ExtensionDetails(targets: project.source.extensions)
                     if let current = project.current {
                         LabeledContent("上次确认的快照", value: String(current.snapshot.digest.prefix(12)))
                         Text(current.snapshot.toolchain).font(.caption).foregroundStyle(.secondary)
@@ -122,7 +124,7 @@ struct Removal: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             if let project = model.projects.first(where: { $0.id == id }) {
-                Text(project.source.name).font(.title2.bold())
+                Text(model.decision(project).displaySource.displayName).font(.title2.bold())
                 Text(pending ? "无法取得可信回执时，可以结束核实。自动续签将暂停，现有记录将保留。下次更新时需要重新确认源码。"
                      : "将从列表移除项目和操作记录，并停止自动续签。手机上的应用和开发目录不受影响。已保存的源码快照仍在本机数据目录中。")
                 HStack {

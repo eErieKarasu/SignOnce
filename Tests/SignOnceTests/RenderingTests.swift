@@ -4,6 +4,24 @@ import XCTest
 
 final class RenderingTests: XCTestCase {
     @MainActor
+    func testRetryHidesPreviousErrorUntilNewResultArrives() throws {
+        let model = AppModel()
+        let project = Project(source: sample)
+        let oldIssue = Issue("无法解析签名权限，数据格式无效。")
+        model.report = Report(library: Library(projects: [project]), active: testPhone, issue: oldIssue)
+        model.report.observations[project.id] = ObservationState(device: .absent, local: sample, digest: "a")
+        XCTAssertEqual(model.panelMessage, oldIssue.text)
+        model.start(.install, project: project)
+        XCTAssertNil(model.panelMessage)
+        model.navigate(.home)
+        model.busy = "正在构建并验证 Harbor"
+        XCTAssertNil(model.panelMessage)
+        model.report.issue = Issue("描述文件已过期，请在 Xcode 更新签名。")
+        model.busy = nil
+        XCTAssertEqual(model.panelMessage, model.report.issue?.text)
+    }
+
+    @MainActor
     func testMenuBarTemplates() throws {
         let normal = SignOnceIcon.menuImage(attention: false)
         let alert = SignOnceIcon.menuImage(attention: true)
@@ -61,16 +79,27 @@ final class RenderingTests: XCTestCase {
         try save("WelcomeDark", true)
         var candidate = sample
         candidate.schemes.append("Harbor Release")
-        let unconfigured = UnavailableProject(path: "/Projects/Examples/SignOnceProbe/SignOnceProbe.xcodeproj",
-                                              name: "SignOnceProbe", bundle: "local.signonce.fixture.check",
-                                              schemes: ["SignOnceProbe"], reason: "请先在 Xcode 为 Release 选择开发团队。")
-        model.search.result = Discovery(unavailable: [unconfigured])
+        let unsupported = UnavailableProject(path: "/Projects/Maps/Maps.xcodeproj",
+                                             name: "Maps", bundle: "local.example.maps",
+                                             schemes: ["Maps"], reason: "暂不支持解析 Release 的版本号（MARKETING_VERSION），请检查条件设置或变量引用。")
+        let unconfigured = Source(path: "/Projects/Examples/SignOnceProbe/SignOnceProbe.xcodeproj",
+                                  name: "SignOnceProbe", scheme: "SignOnceProbe", team: "",
+                                  bundle: "local.signonce.fixture.check", release: Release(version: "1.0", build: "1"),
+                                  schemes: ["SignOnceProbe"], scripts: false)
+        model.search.result = Discovery(unavailable: [unsupported])
         try save("WelcomeUnavailable")
         model.search.result.sources = [candidate]
         try save("WelcomeFound")
         model.page = .discovery
+        model.search.result.sources = [unconfigured]
+        model.report.library.projects = [Project(source: candidate)]
         try save("Discovery")
         try save("DiscoveryDark", true)
+        var withWidget = sample
+        withWidget.embeddedExtensions = [BundleTarget(name: "HarborWidget", bundle: sample.bundle + ".widget", release: sample.release)]
+        model.report.library.projects = []
+        model.search.result = Discovery(sources: [withWidget])
+        try save("DiscoveryExtensions")
         model.page = .home
         for n in 0...1 {
             let source = n == 0 ? sample : Source(path: "/Projects/Leaf/Leaf.xcodeproj", name: "晨间日记", scheme: "Leaf", team: "ABCDE12345",
@@ -93,6 +122,9 @@ final class RenderingTests: XCTestCase {
         try save("Settings")
         model.start(.update, project: model.projects[0])
         try save("Review")
+        model.report.observations[model.projects[0].id]?.local = withWidget
+        model.start(.update, project: model.projects[0])
+        try save("ReviewExtensions")
         model.page = .selection
         model.selection = Discovery(sources: [sample])
         try save("Selection")

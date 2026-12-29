@@ -2,9 +2,10 @@ import Foundation
 import CryptoKit
 
 typealias Plist = [String: Any]
-func plist(_ data: Data) throws -> Plist {
-    guard let value = try PropertyListSerialization.propertyList(from: data, format: nil) as? Plist
-    else { throw Issue("无法解析属性列表。") }
+func plist(_ data: Data, named name: String = "属性列表") throws -> Plist {
+    guard !data.isEmpty else { throw Issue("\(name)内容为空。") }
+    guard let value = try? PropertyListSerialization.propertyList(from: data, format: nil) as? Plist
+    else { throw Issue("无法解析\(name)，数据格式无效。") }
     return value
 }
 
@@ -26,7 +27,7 @@ struct Discovery {
     private static let ignoredDirectories = ignored.union(["node_modules", "Pods", "build", "Build", "Carthage", "SourcePackages"])
     private static let ignoredPackages: Set<String> = ["app", "xcworkspace", "framework", "bundle", "xcarchive", "xcodeproj"]
 
-    private static func skipDirectory(_ name: String) -> Bool {
+    static func skipDirectory(_ name: String) -> Bool {
         name.hasPrefix(".") || ignoredDirectories.contains(name)
             || ignoredPackages.contains((name as NSString).pathExtension.lowercased())
     }
@@ -37,8 +38,12 @@ struct Discovery {
         func matches(_ name: String, _ bundle: String, _ path: String) -> Bool {
             [name, bundle, path].contains { $0.localizedStandardContains(term) }
         }
-        return Discovery(sources: sources.filter { matches($0.name, $0.bundle, $0.path) },
-                         unavailable: unavailable.filter { matches($0.name, $0.bundle, $0.path) },
+        let found = sources.filter { source in
+            matches(source.name, source.bundle, source.path) || source.displayName.localizedStandardContains(term) || source.extensions.contains {
+                $0.name.localizedStandardContains(term) || $0.bundle.localizedStandardContains(term)
+            }
+        }
+        return Discovery(sources: found, unavailable: unavailable.filter { matches($0.name, $0.bundle, $0.path) },
                          skipped: skipped.filter { $0.localizedStandardContains(term) })
     }
 
@@ -53,8 +58,8 @@ struct Discovery {
 
     private mutating func sortResults() {
         sources.sort {
-            if $0.name == $1.name { return $0.path < $1.path }
-            return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            if $0.displayName == $1.displayName { return $0.path < $1.path }
+            return $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending
         }
         unavailable.sort {
             if $0.bundle.isEmpty != $1.bundle.isEmpty { return !$0.bundle.isEmpty }
@@ -126,9 +131,19 @@ struct Discovery {
     }
 
     // Only a validated Source can reach the repository or build engine.
-    static func read(_ url: URL, scheme: String? = nil) throws -> Source {
+    static func read(_ url: URL, scheme: String? = nil, selectedTeam: String? = nil) throws -> Source {
         switch try analyze(url, scheme: scheme) {
-        case .ready(let source): return source
+        case .ready(let source):
+            if !source.team.isEmpty {
+                guard selectedTeam == nil || selectedTeam == source.team else {
+                    throw Issue("工程中的开发团队与 SignOnce 保存的团队不同，请检查 Release 配置。")
+                }
+                return source
+            }
+            guard let selectedTeam, let choice = source.selectingTeam(selectedTeam) else {
+                throw Issue("Release 未设置开发团队，请在 SignOnce 中选择或输入团队 ID。")
+            }
+            return choice
         case .unavailable(let project): throw Issue(project.reason)
         }
     }
@@ -145,54 +160,86 @@ struct Discovery {
         let info = try path.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .ubiquitousItemDownloadingStatusKey])
         if info.ubiquitousItemDownloadingStatus == .notDownloaded { throw Issue("请先将工程下载到本机。") }
         guard info.isRegularFile == true, info.isSymbolicLink != true else { throw Issue("请使用普通工程文件。") }
-        let file = try plist(Data(contentsOf: path))
+        let file = try plist(Data(contentsOf: path), named: "工程文件 project.pbxproj")
         guard let objects = file["objects"] as? [String: Plist], let root = file["rootObject"] as? String,
               let project = objects[root], let ids = project["targets"] as? [String] else { throw invalid }
-        let native = ids.compactMap { objects[$0] }.filter { $0["isa"] as? String == "PBXNativeTarget" }
+        let native = try ids.compactMap { id -> Plist? in
+            guard let object = objects[id] else { throw invalid }
+            return object["isa"] as? String == "PBXNativeTarget" ? object : nil
+        }
         let apps = native.filter { $0["productType"] as? String == "com.apple.product-type.application" }
         guard apps.count == 1, let target = apps.first, let name = target["name"] as? String else { throw invalid }
         func release(_ item: Plist) throws -> Plist {
             guard let key = item["buildConfigurationList"] as? String,
                   let configs = objects[key]?["buildConfigurations"] as? [String],
-                  let config = configs.compactMap({ objects[$0] }).first(where: { $0["name"] as? String == "Release" }),
-                  let settings = config["buildSettings"] as? Plist else { throw Issue("缺少 Release 构建配置。") }
-            return settings
-        }
-        let settings = try release(project).merging(release(target)) { _, value in value }
-        func field(_ key: String) -> String {
-            if let v = settings[key] as? NSNumber { return v.stringValue }
-            return settings[key] as? String ?? ""
-        }
-        guard field("SDKROOT") == "iphoneos" || field("SUPPORTED_PLATFORMS").contains("iphoneos") else {
-            throw Issue("未识别到 iOS 构建平台。")
+                  let config = configs.compactMap({ objects[$0] }).first(where: { $0["name"] as? String == "Release" })
+            else { throw Issue("缺少 Release 构建配置。") }
+            return config
         }
         let folder = url.appendingPathComponent("xcshareddata/xcschemes")
         let shared = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         let schemes = Set(shared.filter { $0.pathExtension == "xcscheme" }.map { $0.deletingPathExtension().lastPathComponent } + [name])
             .filter { !$0.hasPrefix("-") }.sorted()
-        let bundle = field("PRODUCT_BUNDLE_IDENTIFIER")
+        var bundle = ""
         func unavailable(_ reason: String) -> Analysis {
             .unavailable(UnavailableProject(path: url.path, name: name, bundle: bundle, schemes: schemes, reason: reason))
         }
-        guard native.allSatisfy({ let kind = $0["productType"] as? String ?? ""
-            return ["com.apple.product-type.application", "com.apple.product-type.bundle.unit-test",
-                    "com.apple.product-type.bundle.ui-testing"].contains(kind) })
-        else { return unavailable("暂不支持带有扩展或其他附加目标的工程。") }
-        guard ["", "Automatic"].contains(field("CODE_SIGN_STYLE")) else {
-            return unavailable("请在 Xcode 为 Release 启用自动签名。")
+        var base = ReleaseSettings(root: url.deletingLastPathComponent(), objects: objects, mainGroup: project["mainGroup"] as? String)
+        let app: BundleTarget
+        var appSettings: ReleaseSettings?
+        var team = ""
+        var extensions: [BundleTarget] = []
+        do {
+            try base.apply(release(project))
+            func readTarget(_ item: Plist, named name: String, isApp: Bool) throws -> BundleTarget {
+                // Sibling targets inherit the project settings, never the host's overrides.
+                var settings = base
+                try settings.apply(release(item))
+                let id = try settings.field("PRODUCT_BUNDLE_IDENTIFIER", label: "应用标识")
+                if isApp {
+                    bundle = id
+                    appSettings = settings
+                }
+                let result = try settings.signingTarget(name: name, bundle: id)
+                let configured = try settings.field("DEVELOPMENT_TEAM", label: "开发团队")
+                if !configured.isEmpty {
+                    guard DevelopmentTeams.isValid(configured) else {
+                        throw Issue("Release 的开发团队 ID 格式无效，请检查 DEVELOPMENT_TEAM。")
+                    }
+                    guard team.isEmpty || team == configured else { throw Issue("主应用和扩展的开发团队不一致。") }
+                    team = configured
+                }
+                return result
+            }
+            app = try readTarget(target, named: name, isApp: true)
+            var embedded = try embeddedProducts(in: target, objects: objects)
+            var identifiers = Set<String>()
+            for item in native {
+                switch item["productType"] as? String {
+                case "com.apple.product-type.application", "com.apple.product-type.bundle.unit-test",
+                     "com.apple.product-type.bundle.ui-testing": continue
+                case "com.apple.product-type.app-extension": break
+                default: return unavailable("暂不支持此附加目标。仅支持一个 iOS 主应用、内嵌应用扩展和测试目标。")
+                }
+                guard let label = item["name"] as? String, !label.isEmpty else { return unavailable("无法识别应用扩展名称。") }
+                guard let product = item["productReference"] as? String, embedded.remove(product) != nil else {
+                    return unavailable("请在主应用的构建阶段将扩展「\(label)」嵌入 PlugIns。")
+                }
+                let child: BundleTarget
+                do { child = try readTarget(item, named: label, isApp: false) }
+                catch let issue as Issue { return unavailable("扩展「\(label)」配置有误。\(issue.text)") }
+                guard child.bundle.hasPrefix(bundle + ".") else {
+                    return unavailable("扩展「\(label)」的应用标识必须以 \(bundle). 开头。")
+                }
+                guard identifiers.insert(child.bundle.lowercased()).inserted else {
+                    return unavailable("扩展「\(label)」的应用标识与其他扩展重复。")
+                }
+                extensions.append(child)
+            }
+            guard embedded.isEmpty else { return unavailable("主应用嵌入了无法对应到工程目标的扩展。") }
+        } catch let issue as Issue where issue != ReleaseSettings.nonIOS {
+            return unavailable(issue.text)
         }
-        let team = field("DEVELOPMENT_TEAM")
-        let version = field("MARKETING_VERSION"), build = field("CURRENT_PROJECT_VERSION")
-        var missing: [String] = []
-        if team.range(of: #"^[A-Z0-9]{10}$"#, options: .regularExpression) == nil {
-            missing.append("开发团队")
-        }
-        if bundle.range(of: #"^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$"#, options: .regularExpression) == nil { missing.append("应用标识") }
-        for (value, label) in [(version, "版本号"), (build, "构建号")] {
-            if value.range(of: #"^[0-9]+(\.[0-9]+)*$"#, options: .regularExpression) == nil { missing.append(label) }
-        }
-        if missing == ["开发团队"] { return unavailable("请先在 Xcode 为 Release 选择开发团队。") }
-        if !missing.isEmpty { return unavailable("未能直接读取 Release 的" + missing.joined(separator: "、") + "。") }
         let values = objects.values
         if values.contains(where: { object in
             guard let value = object["path"] as? String ?? object["relativePath"] as? String else { return false }
@@ -206,9 +253,54 @@ struct Discovery {
         }
         let selected = scheme ?? name
         guard schemes.contains(selected) else { return unavailable("找不到已选择的 Scheme。") }
+        let presentation = appSettings?.presentation(target: target, name: name, project: url.deletingPathExtension().lastPathComponent)
         return .ready(Source(path: url.path, name: name, scheme: selected, team: team, bundle: bundle,
-                             release: Release(version: version, build: build), schemes: schemes,
-                             scripts: values.contains { $0["isa"] as? String == "PBXShellScriptBuildPhase" }))
+                             release: app.release, schemes: schemes,
+                             scripts: values.contains { $0["isa"] as? String == "PBXShellScriptBuildPhase" },
+                             embeddedExtensions: extensions.isEmpty ? nil : extensions, presentation: presentation))
+    }
+
+    // Xcode's copy destination 13 is PlugIns. Phase names vary and can be localized.
+    private static func embeddedProducts(in app: Plist, objects: [String: Plist]) throws -> Set<String> {
+        var products = Set<String>()
+        for id in app["buildPhases"] as? [String] ?? [] {
+            guard let phase = objects[id], phase["isa"] as? String == "PBXCopyFilesBuildPhase",
+                  (phase["dstSubfolderSpec"] as? String ?? (phase["dstSubfolderSpec"] as? NSNumber)?.stringValue) == "13"
+            else { continue }
+            for file in phase["files"] as? [String] ?? [] {
+                guard let ref = objects[file]?["fileRef"] as? String, objects[ref] != nil,
+                      products.insert(ref).inserted else { throw Issue("请检查主应用的扩展嵌入配置，存在重复或无效的引用。") }
+            }
+        }
+        return products
+    }
+}
+
+private extension ReleaseSettings {
+    static let nonIOS = Issue("未识别到 iOS 构建平台。")
+
+    func signingTarget(name: String, bundle: String) throws -> BundleTarget {
+        let sdk = try field("SDKROOT", label: "SDK")
+        guard try sdk == "iphoneos" || field("SUPPORTED_PLATFORMS", label: "支持平台").split(separator: " ").contains("iphoneos") else {
+            throw Self.nonIOS
+        }
+        guard try ["", "Automatic"].contains(field("CODE_SIGN_STYLE", label: "签名方式")) else {
+            throw Issue("请在 Xcode 为 Release 启用自动签名。")
+        }
+        let version = try field("MARKETING_VERSION", label: "版本号")
+        let build = try field("CURRENT_PROJECT_VERSION", label: "构建号")
+        let required = [(bundle, "应用标识"), (version, "版本号"), (build, "构建号")]
+        let missing = required.filter { $0.0.isEmpty }.map { $0.1 }
+        if !missing.isEmpty { throw Issue("Release 缺少" + missing.joined(separator: "、") + "，请检查构建设置。") }
+        guard bundle.range(of: #"^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$"#, options: .regularExpression) != nil else {
+            throw Issue("Release 的应用标识格式无效，请检查 PRODUCT_BUNDLE_IDENTIFIER。")
+        }
+        for (value, label) in [(version, "版本号"), (build, "构建号")] {
+            if value.range(of: #"^[0-9]+(\.[0-9]+)*$"#, options: .regularExpression) == nil {
+                throw Issue("Release 的\(label)格式无效，请使用数字和小数点。")
+            }
+        }
+        return BundleTarget(name: name, bundle: bundle, release: Release(version: version, build: build))
     }
 }
 

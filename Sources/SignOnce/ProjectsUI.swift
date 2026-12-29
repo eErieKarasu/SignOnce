@@ -2,14 +2,44 @@ import SwiftUI
 
 struct ProjectGlyph: View {
     let source: Source
+    var iconRoot: URL?
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.displayScale) private var scale
+    @State private var thumbnail: CGImage?
+
+    private struct Request: Equatable {
+        let icon: AppIcon
+        let root: URL
+        let dark: Bool
+        let pixels: Int
+    }
+
     var body: some View {
-        let palette: [Color] = [.indigo, .blue, .teal, .purple, .pink, .orange]
-        let index = source.bundle.utf8.reduce(0) { ($0 + Int($1)) % palette.count }
-        Text(String(source.name.prefix(1)).uppercased())
-            .font(.system(size: 19, weight: .bold, design: .rounded))
-            .foregroundStyle(.white).frame(width: 36, height: 36)
-            .background(palette[index].gradient, in: .rect(cornerRadius: 10))
-            .accessibilityHidden(true)
+        let request = source.presentation?.icon.map {
+            Request(icon: $0, root: iconRoot ?? source.directory, dark: scheme == .dark, pixels: Int(36 * scale))
+        }
+        Group {
+            if let thumbnail {
+                Image(decorative: thumbnail, scale: scale).resizable().scaledToFill()
+            } else {
+                let palette: [Color] = [.indigo, .blue, .teal, .purple, .pink, .orange]
+                let index = source.bundle.utf8.reduce(0) { ($0 + Int($1)) % palette.count }
+                Text(String(source.displayName.prefix(1)).uppercased())
+                    .font(.system(size: 19, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white).frame(width: 36, height: 36)
+                    .background(palette[index].gradient)
+            }
+        }
+        .frame(width: 36, height: 36).clipShape(.rect(cornerRadius: 10))
+        .accessibilityHidden(true)
+        .task(id: request) {
+            thumbnail = nil
+            guard let request else { return }
+            let image = await Task.detached(priority: .userInitiated) {
+                request.icon.thumbnail(in: request.root, darkMode: request.dark, pixels: request.pixels)
+            }.value
+            if !Task.isCancelled { thumbnail = image }
+        }
     }
 }
 
@@ -19,12 +49,14 @@ struct ProjectCard: View {
     let state: Decision
 
     var body: some View {
-        let current = state.confirmed ?? (state.seen.device == .unknown ? project.current : nil)
+        let current = state.displayedConfirmation
+        let source = state.displaySource
         VStack(spacing: 10) {
             HStack(spacing: 10) {
-                ProjectGlyph(source: project.source)
+                ProjectGlyph(source: source, iconRoot: state.iconRoot(in: model.root))
+                    .id(current?.snapshot.digest ?? state.seen.digest)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(project.source.name).lineLimit(1).font(.headline).help(project.source.name)
+                    Text(source.displayName).lineLimit(1).font(.headline).help(source.displayName)
                     Text(version(current)).font(.callout).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
@@ -43,7 +75,7 @@ struct ProjectCard: View {
                     Image(systemName: "ellipsis").font(.body.bold()).frame(width: 22, height: 24)
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel(project.source.name + " 的更多操作").disabled(model.isBusy)
+                .accessibilityLabel(source.displayName + " 的更多操作").disabled(model.isBusy)
             }
             HStack(spacing: 18) {
                 InfoColumn(title: "上次续签", value: project.renewed?.shortTime ?? "尚未续签")
@@ -111,7 +143,8 @@ private struct Lifetime: View {
                     .rotationEffect(.degrees(-90))
             }.frame(width: 15, height: 15).accessibilityHidden(true)
             Text(label).font(.callout.weight(.medium)).monospacedDigit()
-        }.help("根据上次确认安装的描述文件计算")
+        }.help(current.snapshot.source.extensions.isEmpty
+               ? "根据上次确认安装的描述文件计算" : "按上次确认安装的主应用和所有扩展中最早的到期时间计算")
     }
 }
 
@@ -119,12 +152,15 @@ struct FoundProjects: View {
     let model: AppModel
     @State private var filter = ""
     @State private var showSkipped = false
+    @State private var certificateTeams: [String]?
 
     var body: some View {
         let global = model.page == .discovery
         let result = global ? model.search.result.matching(filter) : model.selection
         let searching = global ? model.search.task != nil : model.isBusy
         let matches = global ? result.sources.filter { !model.report.library.manages($0) } : result.sources
+        let needsTeam = matches.contains { $0.team.isEmpty && !model.report.library.manages($0) }
+        let suggestions = Set(certificateTeams ?? []).union(model.projects.map(\.source.team)).sorted()
         let unavailable = result.unavailable
         let skipped = result.skipped
         if global {
@@ -151,7 +187,7 @@ struct FoundProjects: View {
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 ForEach(matches) { source in
-                    FoundItem(model: model, source: source).disabled(searching)
+                    FoundItem(model: model, source: source, suggestions: suggestions).disabled(searching)
                 }
                 if !unavailable.isEmpty {
                     Text("暂不可添加（\(unavailable.count)）").font(.headline).accessibilityAddTraits(.isHeader)
@@ -171,6 +207,10 @@ struct FoundProjects: View {
                     Button("选择其他工程或目录…") { model.choose() }.disabled(model.isBusy)
                 }
             }.padding(.horizontal, 16).padding(.vertical, 10)
+        }
+        .task(id: needsTeam) {
+            guard needsTeam, certificateTeams == nil else { return }
+            certificateTeams = await Task.detached(priority: .userInitiated) { DevelopmentTeams.localIDs() }.value
         }
     }
 }
@@ -202,27 +242,31 @@ private struct UnavailableItem: View {
 private struct FoundItem: View {
     let model: AppModel
     let source: Source
+    let suggestions: [String]
     @State private var selected: String?
+    @State private var teamID = ""
     var body: some View {
         let managed = model.report.library.manages(source)
         let scheme = selected.flatMap { source.schemes.contains($0) ? $0 : nil } ?? source.scheme
+        let candidate = source.team.isEmpty ? source.selectingTeam(teamID) : source
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 ProjectGlyph(source: source)
                 VStack(alignment: .leading) {
-                    Text(source.name).font(.headline)
+                    Text(source.displayName).font(.headline)
                     Text(source.release.label).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button(managed ? "已添加" : "添加") {
-                    var choice = source
+                    guard var choice = candidate else { return }
                     choice.scheme = scheme
                     model.submit(.add(choice))
-                }.disabled(managed || model.isBusy).buttonStyle(PrimaryAction())
-                    .accessibilityLabel((managed ? "已添加 " : "添加 ") + source.name)
+                }.disabled(managed || model.isBusy || candidate == nil).buttonStyle(PrimaryAction())
+                    .accessibilityLabel((managed ? "已添加 " : "添加 ") + source.displayName)
             }
             Text(source.bundle).textSelection(.enabled)
-            Text(source.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            Text((source.path as NSString).abbreviatingWithTildeInPath)
+                .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
             if source.schemes.count > 1 {
                 Picker("Scheme", selection: Binding(get: { scheme }, set: { selected = $0 })) {
                     ForEach(source.schemes, id: \.self) { item in Text(item) }
@@ -230,7 +274,68 @@ private struct FoundItem: View {
             } else {
                 LabeledContent("Scheme", value: scheme).font(.callout)
             }
+            if !source.extensions.isEmpty {
+                LabeledContent("应用扩展", value: source.extensions.map(\.name).joined(separator: "、")).font(.callout)
+            }
+            if source.team.isEmpty && !managed {
+                Divider()
+                TeamSelection(teamID: $teamID, suggestions: suggestions, valid: candidate != nil)
+                    .disabled(model.isBusy)
+            } else if !source.team.isEmpty {
+                LabeledContent("开发团队", value: source.team).font(.callout)
+            }
         }.padding(12).background(Color.ink.opacity(0.75), in: .rect(cornerRadius: 12))
+    }
+}
+
+private struct TeamSelection: View {
+    @Binding var teamID: String
+    let suggestions: [String]
+    let valid: Bool
+
+    var body: some View {
+        HStack {
+            Text("开发团队").font(.callout)
+            TextField("10 位团队 ID", text: $teamID)
+                .textFieldStyle(.roundedBorder).autocorrectionDisabled()
+                .accessibilityLabel("开发团队 ID")
+            if !suggestions.isEmpty {
+                Menu("选择…") {
+                    ForEach(suggestions, id: \.self) { id in
+                        Button(id) { teamID = id }
+                    }
+                }.fixedSize().accessibilityLabel("选择开发团队")
+            }
+        }
+        if !teamID.isEmpty && !valid {
+            Text("团队 ID 应为 10 位英文字母或数字。").font(.caption).foregroundStyle(.red)
+        } else {
+            Text("Release 未设置开发团队。添加后，团队 ID 仅保存在 SignOnce 中。")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+struct ExtensionDetails: View {
+    let targets: [BundleTarget]
+
+    var body: some View {
+        if !targets.isEmpty {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("应用扩展").font(.headline)
+                ForEach(targets, id: \.bundle) { target in
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(target.name)
+                            Spacer()
+                            Text(target.release.label).monospacedDigit()
+                        }
+                        Text(target.bundle).foregroundStyle(.secondary).textSelection(.enabled)
+                    }.accessibilityElement(children: .combine)
+                }
+                Text("主应用与扩展一起续签，以最早到期的时间为准。").font(.caption).foregroundStyle(.secondary)
+            }.font(.callout)
+        }
     }
 }
 
@@ -245,7 +350,7 @@ struct Review: View {
                 HStack {
                     ProjectGlyph(source: source)
                     VStack(alignment: .leading) {
-                        Text(source.name).font(.title3.bold())
+                        Text(source.displayName).font(.title3.bold())
                         Text(source.bundle).foregroundStyle(.secondary)
                     }
                 }
@@ -262,6 +367,7 @@ struct Review: View {
                         LabeledContent("快照", value: String(req.digest.prefix(12)))
                     }.labeledContentStyle(DetailStyle()).padding(6)
                 }
+                ExtensionDetails(targets: source.extensions)
                 Text(source.directory.path).font(.callout).textSelection(.enabled)
                 Text("将复制此目录的项目文件并通过 Xcode 自动签名。构建可运行项目脚本，请仅信任熟悉的源码。核验成功后，续签会使用这份快照。")
                     .font(.callout).foregroundStyle(.secondary).lineSpacing(2)

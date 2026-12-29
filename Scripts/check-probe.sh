@@ -4,8 +4,18 @@ cd "$(dirname "$0")/.."
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 mkdir -p .build
 WORK="$(mktemp -d "$PWD/.build/probe.XXXXXX")"
-cp -R Examples/SignOnceProbe "$WORK/source"
-xcodebuild -quiet -project "$WORK/source/SignOnceProbe.xcodeproj" -scheme SignOnceProbe \
-  -configuration Release -derivedDataPath "$WORK/DerivedData" -destination 'generic/platform=iOS' \
-  -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile CODE_SIGNING_ALLOWED=NO build
-plutil -extract CFBundleIdentifier raw "$WORK/DerivedData/Build/Products/Release-iphoneos/SignOnceProbe.app/Info.plist"
+for name in SignOnceProbe WidgetProbe; do
+  cp -R "Examples/$name" "$WORK/$name"
+  xcodebuild -quiet -project "$WORK/$name/$name.xcodeproj" -scheme "$name" \
+    -configuration Release -derivedDataPath "$WORK/$name-dd" -destination 'generic/platform=iOS' \
+    -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile CODE_SIGNING_ALLOWED=NO build
+  app="$WORK/$name-dd/Build/Products/Release-iphoneos/$name.app"
+  plutil -extract CFBundleIdentifier raw "$app/Info.plist"
+  if [[ "$name" = WidgetProbe ]]; then
+    widget="$app/PlugIns/ProbeWidget.appex/Info.plist"
+    test "$(plutil -extract CFBundleIdentifier raw "$widget")" = "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist").widget"
+    test "$(plutil -extract CFBundlePackageType raw "$widget")" = 'XPC!'
+    test "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw "$widget")" = com.apple.widgetkit-extension
+    echo "Embedded WidgetKit extension verified."
+  fi
+done

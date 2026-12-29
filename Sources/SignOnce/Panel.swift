@@ -2,9 +2,16 @@ import SwiftUI
 import ServiceManagement
 
 extension AppModel {
+    var panelMessage: String? {
+        guard !isBusy else { return nil }
+        if let message = error ?? feedback { return message }
+        if case .confirm = page { return nil }
+        return report.issue?.attention == true ? report.issue?.text : nil
+    }
+
     var panelHeight: CGFloat {
         if page != .home { return 516 }
-        let extra: CGFloat = error != nil || feedback != nil || report.issue?.attention == true ? 46 : 0
+        let extra: CGFloat = panelMessage == nil ? 0 : 46
         guard !projects.isEmpty else { return 408 + extra }
         let notes = projects.prefix(2).filter { decision($0).problem != nil }.count
         return min(590, 146 + 151 * CGFloat(projects.count) + CGFloat(notes) * 42 + extra)
@@ -63,7 +70,7 @@ struct Panel: View {
     var body: some View {
         VStack(spacing: 0) {
             PanelHeader(model: model)
-            if let message = model.error ?? model.feedback ?? (model.report.issue?.attention == true ? model.report.issue?.text : nil) {
+            if let message = model.panelMessage {
                 let success = model.feedback != nil && model.error == nil
                 Label(message, systemImage: success ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                     .font(.callout).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
